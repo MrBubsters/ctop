@@ -82,6 +82,9 @@ static void test_formatting(void)
     STR(human(31.0 * (1 << 30), b, sizeof b), "31.0G");
     STR(human(131.0 * 1048576, b, sizeof b), "131M");
     STR(human(-1, b, sizeof b), "n/a");
+    STR(human(1023, b, sizeof b), "1023B");
+    STR(human(1048575, b, sizeof b), "1.00M"); /* not "1024K" */
+    STR(human(99.96 * 1024, b, sizeof b), "100K"); /* not "100.0K" */
     fmt_uptime(59, b, sizeof b);
     STR(b, "00:00:59");
     fmt_uptime(86400 + 3661, b, sizeof b);
@@ -143,13 +146,21 @@ static void test_sysfs(void)
     ngpus = 0;
     amd_sample();
     CHECK(ngpus == 1);
+    NEAR(gpus[0].fan, -1.0); /* no fan or clock files yet */
+    NEAR(gpus[0].clock, -1.0);
+    put_file(hw, "pwm1", "255\n");
+    put_file(hw, "freq1_input", "1500000000\n");
+    ngpus = 0;
+    amd_sample();
+    CHECK(ngpus == 1);
     NEAR(gpus[0].util, 0.55);
     NEAR(gpus[0].mem_used, 2147483648.0);
     NEAR(gpus[0].mem_total, 8589934592.0);
     NEAR(gpus[0].temp, 61.0);
     NEAR(gpus[0].power, 120.0);
     NEAR(gpus[0].power_limit, 200.0);
-    NEAR(gpus[0].fan, -1.0);
+    NEAR(gpus[0].fan, 100.0);
+    NEAR(gpus[0].clock, 1500.0);
     STR(gpus[0].name, "AMD Radeon GPU");
 
     snprintf(path, sizeof path, "%s/hwmon7", root);
@@ -350,6 +361,10 @@ static void test_scroll_and_sort(void)
     CHECK(opt.scroll > 0 && opt.scroll < 100); /* clamped to the last page */
     CHECK(screen_has(&cv, "[fake0]"));
     handle_key(K_HOME, 5);
+    handle_key(K_END, 5);
+    render(&cv);
+    CHECK(opt.scroll > 0 && opt.scroll < 100 && screen_has(&cv, "[fake0]"));
+    handle_key(K_HOME, 5);
     handle_key(K_UP, 5);
     CHECK(opt.scroll == 0);
     opt.graphs = 1;
@@ -395,6 +410,7 @@ static void test_keys(void)
         {"\033[21~", 5, K_F10}, {"\033[A", 3, K_UP},     {"\033OB", 3, K_DOWN},  {"\033[5~", 4, K_PGUP},
         {"\033[6~", 4, K_PGDN}, {"\033[H", 3, K_HOME},   {"\033[1~", 4, K_HOME}, {"\033[1;5A", 6, K_UP},
         {"\033x", 2, K_OTHER},  {"\033\033", 1, K_ESC},  {"\033[200~", 6, K_OTHER},
+        {"\033[F", 3, K_END},   {"\033OF", 3, K_END},    {"\033[4~", 4, K_END},  {"\033[8~", 4, K_END},
     };
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
         int key = 0;
@@ -446,6 +462,14 @@ static void test_diff(void)
     print_rows(&out, &cv, 2, 0);
     buf_add(&out, "", 1);
     STR(out.p, "hello\n   \xe2\x96\x88\n");
+    /* on one row: a short gap in the same style is repeated, a long one is a column jump */
+    out.len = 0;
+    put(&cv, 0, 0, S_NONE, 'j');
+    put(&cv, 2, 0, S_NONE, 'L');
+    put(&cv, 9, 0, S_NONE, '!');
+    diff_frame(&out, &cv, shown, 0);
+    buf_add(&out, "", 1);
+    STR(out.p, "\033[1;1H\033[0mjeL\033[10G!\033[0m");
     free(out.p);
     free(cv.c);
 }

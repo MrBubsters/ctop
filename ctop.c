@@ -147,11 +147,12 @@ static const char *human(double bytes, char *out, size_t cap)
         snprintf(out, cap, "n/a");
         return out;
     }
-    while (bytes >= 1024 && u < 5) {
+    /* The thresholds sit where rounding would otherwise print "1024K" or "100.0G". */
+    while (bytes >= 1023.5 && u < 5) {
         bytes /= 1024;
         u++;
     }
-    int prec = u == 0 || bytes >= 100 ? 0 : bytes >= 10 ? 1 : 2;
+    int prec = u == 0 || bytes >= 99.95 ? 0 : bytes >= 9.995 ? 1 : 2;
     snprintf(out, cap, "%.*f%c", prec, bytes, units[u]);
     return out;
 }
@@ -442,11 +443,14 @@ static struct {
 static void nvml_open(void)
 {
     /* Do not even map the library on machines without a loaded NVIDIA driver. */
-    if (access("/proc/driver/nvidia", F_OK) && access("/dev/nvidiactl", F_OK) && access("/dev/dxg", F_OK))
+    int driver = !access("/proc/driver/nvidia", F_OK) || !access("/dev/nvidiactl", F_OK);
+    if (!driver && access("/dev/dxg", F_OK))
         return;
     nv.lib = dlopen("libnvidia-ml.so.1", RTLD_LAZY | RTLD_LOCAL);
     if (!nv.lib) {
-        snprintf(gpu_error, sizeof gpu_error, "NVIDIA driver found but libnvidia-ml.so.1 is not installed");
+        /* /dev/dxg is there under WSL2 whatever the GPU vendor, so alone it proves nothing. */
+        if (driver)
+            snprintf(gpu_error, sizeof gpu_error, "NVIDIA driver found but libnvidia-ml.so.1 is not installed");
         return;
     }
     NV_SYM(Init, "nvmlInit_v2");
@@ -652,6 +656,9 @@ static void amd_sample(void)
             if (g->power <= 0)
                 g->power = sysfs_value(c->hwmon, "power1_input", 1e6);
             g->power_limit = sysfs_value(c->hwmon, "power1_cap", 1e6);
+            double pwm = sysfs_value(c->hwmon, "pwm1", 2.55); /* 0..255 */
+            g->fan = pwm < 0 ? -1 : MIN(pwm, 100.0);
+            g->clock = sysfs_value(c->hwmon, "freq1_input", 1e6); /* Hz */
         }
     }
 }
@@ -770,16 +777,26 @@ static void procs_sample(void)
     while ((e = readdir(procdir))) {
         if (!isdigit((unsigned char)e->d_name[0]))
             continue;
-        snprintf(path, sizeof path, "%s/stat", e->d_name);
+        size_t len = strlen(e->d_name);
+        if (len + sizeof "/stat" > sizeof path)
+            continue;
+        memcpy(path, e->d_name, len);
+        memcpy(path + len, "/stat", sizeof "/stat");
         int fd = openat(dirfd(procdir), path, O_RDONLY | O_CLOEXEC);
         if (fd < 0)
             continue; /* exited meanwhile */
         struct stat st;
-        ssize_t n = read_fd(fd, buf, sizeof buf);
+        ssize_t n;
+        do /* a single read: the kernel hands this file over in one piece */
+            n = read(fd, buf, sizeof buf - 1);
+        while (n < 0 && errno == EINTR);
         int owned = fstat(fd, &st) == 0;
         close(fd);
+        if (n <= 0)
+            continue;
+        buf[n] = '\0';
         Proc p = {0};
-        if (n <= 0 || !parse_pid_stat(buf, &p))
+        if (!parse_pid_stat(buf, &p))
             continue;
         p.uid = owned ? st.st_uid : (unsigned int)-1;
         if (plist.n == plist.cap) {
@@ -1507,7 +1524,7 @@ static void draw_help(Canvas *cv)
         {"g  F3", "show/hide history graphs"},
         {"t  F4", "show/hide process list"},
         {"P  M", "sort processes by CPU / memory"},
-        {"arrows PgUp PgDn", "scroll processes (Home: top)"},
+        {"arrows PgUp PgDn", "scroll processes (Home/End)"},
         {"+  -", "change refresh delay"},
         {"space", "pause / resume sampling"},
         {"q  F10  Esc", "quit"},
@@ -1686,9 +1703,21 @@ static void diff_frame(Buf *out, const Canvas *cv, Cell *shown, int full)
             if (full && c.ch == ' ' && c.st == S_NONE)
                 continue;
             if (x != cx || y != cy) {
-                char seq[32];
-                int n = snprintf(seq, sizeof seq, "\033[%d;%dH", y + 1, x + 1);
-                buf_add(out, seq, (size_t)n);
+                const Cell *row = &cv->c[y * cv->w];
+                int gap = y == cy ? x - cx : 0, j = cx; /* unchanged cells skipped on this row */
+                if (gap > 0 && gap <= 3)
+                    while (j < x && row[j].st == st && row[j].ch < 0x80)
+                        j++;
+                if (gap > 0 && j == x) {
+                    /* a short gap in the current style: repeating it is shorter than any jump */
+                    for (j = cx; j < x; j++)
+                        buf_glyph(out, row[j].ch);
+                } else {
+                    char seq[32];
+                    int n = gap > 0 ? snprintf(seq, sizeof seq, "\033[%dG", x + 1)
+                                    : snprintf(seq, sizeof seq, "\033[%d;%dH", y + 1, x + 1);
+                    buf_add(out, seq, (size_t)n);
+                }
             }
             if (c.st != st)
                 buf_style(out, st = c.st);
@@ -1826,7 +1855,10 @@ static void term_size(int *w, int *h)
 /* Input                                                                     */
 /* ------------------------------------------------------------------------- */
 
-enum { K_NONE = 0, K_ESC = 27, K_F1 = 256, K_F2, K_F3, K_F4, K_F10, K_UP, K_DOWN, K_PGUP, K_PGDN, K_HOME, K_OTHER };
+enum {
+    K_NONE = 0, K_ESC = 27, K_F1 = 256, K_F2, K_F3, K_F4, K_F10,
+    K_UP, K_DOWN, K_PGUP, K_PGDN, K_HOME, K_END, K_OTHER
+};
 
 /*
  * Decode one key from s[0..n). Returns the number of bytes consumed, or 0 if the
@@ -1854,6 +1886,7 @@ static int parse_key(const unsigned char *s, int n, int *key)
         case 'A': *key = K_UP; break;
         case 'B': *key = K_DOWN; break;
         case 'H': *key = K_HOME; break;
+        case 'F': *key = K_END; break;
         default: break;
         }
         return 3;
@@ -1884,9 +1917,11 @@ static int parse_key(const unsigned char *s, int n, int *key)
     case 'A': *key = K_UP; break;
     case 'B': *key = K_DOWN; break;
     case 'H': *key = K_HOME; break;
+    case 'F': *key = K_END; break;
     case '~':
         switch (num) {
         case 1: case 7: *key = K_HOME; break;
+        case 4: case 8: *key = K_END; break;
         case 5: *key = K_PGUP; break;
         case 6: *key = K_PGDN; break;
         case 11: *key = K_F1; break;
@@ -1936,17 +1971,20 @@ static int handle_key(int key, int page)
     case K_UP: case 'k':
         opt.scroll = MAX(0, opt.scroll - 1);
         break;
-    case K_DOWN: case 'j':
-        opt.scroll++;
+    case K_DOWN: case 'j': /* draw_procs() clamps these to the last page */
+        opt.scroll = MIN(opt.scroll + 1, plist.n);
         break;
     case K_PGUP:
         opt.scroll = MAX(0, opt.scroll - page);
         break;
     case K_PGDN:
-        opt.scroll += page;
+        opt.scroll = MIN(opt.scroll + page, plist.n);
         break;
     case K_HOME:
         opt.scroll = 0;
+        break;
+    case K_END:
+        opt.scroll = plist.n;
         break;
     case '+': case '=':
         if (opt.delay < 10) /* a longer --delay is left alone */
@@ -2214,7 +2252,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "ctop: unexpected argument '%s'\n", argv[optind]);
         return 2;
     }
-    if (getenv("NO_COLOR"))
+    const char *no_color = getenv("NO_COLOR");
+    if (no_color && no_color[0]) /* per no-color.org, an empty value does not count */
         opt.color = 0;
     gl = opt.ascii ? &glyphs_ascii : &glyphs_utf8;
 

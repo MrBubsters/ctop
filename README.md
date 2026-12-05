@@ -15,7 +15,7 @@ Needs only a C compiler, `make` and the libc headers. No NVIDIA headers, no ncur
 
 ```bash
 make                  # ./ctop, about 60 KB
-sudo make install     # /usr/local/bin/ctop
+sudo make install     # /usr/local/bin/ctop (sudo make uninstall removes it)
 make static           # ./ctop-static: self-contained, smallest memory use, no NVIDIA support
 make test             # unit tests under AddressSanitizer and UBSan
 ```
@@ -45,7 +45,7 @@ The extra memory with an NVIDIA GPU comes from NVIDIA's own library. Most of it 
 | `g` `F3` | Show or hide the history graphs |
 | `t` `F4` | Show or hide the process list (hidden means `/proc` is not scanned) |
 | `P` / `M` | Sort processes by CPU / memory |
-| arrows, `j` `k`, `PgUp` `PgDn`, `Home` | Scroll the process list |
+| arrows, `j` `k`, `PgUp` `PgDn`, `Home` `End` | Scroll the process list |
 | `+` / `-` | Change the refresh delay |
 | `space` | Pause or resume |
 | `q` `F10` `Esc` | Quit |

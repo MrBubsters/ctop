@@ -25,7 +25,10 @@ test: tests/test_ctop.c ctop.c
 install: ctop
 	install -D -m 755 ctop $(DESTDIR)$(PREFIX)/bin/ctop
 
+uninstall:
+	rm -f $(DESTDIR)$(PREFIX)/bin/ctop
+
 clean:
 	rm -rf build ctop ctop-static
 
-.PHONY: all static test install clean
+.PHONY: all static test install uninstall clean
