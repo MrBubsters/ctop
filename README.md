@@ -1,6 +1,6 @@
-# sysdash — htop-style CPU / memory / process / GPU dashboard
+# ctop — htop-style CPU / memory / process / GPU dashboard
 
-A small terminal dashboard for headless Linux servers, written in C. CPU, memory and process meters like htop, plus a GPU panel that appears only when the machine has a GPU.
+A small terminal dashboard for headless Linux servers, written in C and named as a nod to its inspiration, htop. CPU, memory and process meters like htop, plus a GPU panel that appears only when the machine has a GPU.
 
 - **Light.** One thread of its own, no curses, no child processes. It reads `/proc` and `/sys` directly and only sends the screen cells that changed, which keeps ssh traffic low.
 - **CPU:** a meter for every core, an overall average, load average, task count and package temperature.
@@ -14,25 +14,27 @@ A small terminal dashboard for headless Linux servers, written in C. CPU, memory
 Needs only a C compiler, `make` and the libc headers. No NVIDIA headers, no ncurses.
 
 ```bash
-make                  # ./sysdash, about 60 KB
-sudo make install     # /usr/local/bin/sysdash
-make static           # ./sysdash-static: self-contained, smallest memory use, no NVIDIA support
+make                  # ./ctop, about 60 KB
+sudo make install     # /usr/local/bin/ctop
+make static           # ./ctop-static: self-contained, smallest memory use, no NVIDIA support
 make test             # unit tests under AddressSanitizer and UBSan
 ```
 
 ## Resource use
 
-Measured on a Ryzen 7 2700X (16 threads, about 490 tasks) with an RTX 2070 SUPER, 140x50 terminal, 1 s refresh. CPU is the share of one core.
+Measured on a Ryzen 7 2700X (16 threads, about 490 tasks) with an RTX 2070 SUPER, 140x50 terminal, 1 s refresh, with a benchmark loading the machine. Figures are medians of three 20 s runs. CPU is the share of one core.
 
 | Run | CPU | Resident memory | Private memory |
 | --- | --- | --- | --- |
-| `sysdash` (NVIDIA GPU) | 1.5% | 22.9 MB | 17 MB |
-| `sysdash --no-gpu` | 0.6% | 2.3 MB | 0.34 MB |
-| `sysdash --no-gpu --no-procs` | under 0.1% | 2.2 MB | 0.26 MB |
-| `sysdash-static` | 0.6% | 1.2 MB | 1.2 MB |
-| earlier Python version (for comparison) | 5.7% | 22.3 MB, plus ~23 MB for each `nvidia-smi` it spawns | 13 MB |
+| `htop` 3.4.1 (no GPU readings) | 1.3% | 5.5 MB | 2.3 MB |
+| `ctop` (NVIDIA GPU) | 1.2% | 22.8 MB | 16.5 MB |
+| `ctop --no-gpu` | 0.6% | 2.3 MB | 0.34 MB |
+| `ctop --no-gpu --no-procs` | under 0.1% | 2.2 MB | 0.26 MB |
+| `ctop-static` (no NVIDIA support) | 0.6% | 1.2 MB | 1.2 MB |
 
-With an NVIDIA GPU, nearly all the memory is NVIDIA's own library: initialising it loads `libcuda` and starts a driver thread. A machine without the NVIDIA driver never loads it.
+Without the NVIDIA panel, `ctop` uses less than half the resident memory of `htop`. With it, `ctop` uses about four times as much. `htop` also does much more than `ctop`, including killing, searching, filtering and tree view, and it sent less terminal output in this test (about 1.5 KB/s against 2.6 to 3.4 KB/s with the process list shown).
+
+The extra memory with an NVIDIA GPU comes from NVIDIA's own library. Most of it is allocated when NVML initialises. NVML also loads `libcuda` (about 4 MB of the resident figure) and starts a driver thread. A machine without the NVIDIA driver never loads it.
 
 ## Keys
 

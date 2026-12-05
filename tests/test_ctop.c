@@ -1,6 +1,6 @@
-/* Unit tests for sysdash.c. Run with: make test (built with ASan + UBSan). */
-#define SYSDASH_TEST
-#include "../sysdash.c"
+/* Unit tests for ctop.c. Run with: make test (built with ASan + UBSan). */
+#define CTOP_TEST
+#include "../ctop.c"
 
 static int failures, checks;
 
@@ -121,7 +121,7 @@ static void put_file(const char *dir, const char *name, const char *value)
 
 static void test_sysfs(void)
 {
-    char root[] = "/tmp/sysdash-test-XXXXXX", cmd[1200], dir[300], hw[400], path[512];
+    char root[] = "/tmp/ctop-test-XXXXXX", cmd[1200], dir[300], hw[400], path[512];
     CHECK(mkdtemp(root) != NULL);
     snprintf(cmd, sizeof cmd, "mkdir -p %s/card1/device/hwmon/hwmon3 %s/card1-DP-1 %s/card0/device %s/hwmon7",
              root, root, root, root);
