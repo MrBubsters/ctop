@@ -1,0 +1,74 @@
+name: Release
+
+# Pushing a tag such as v2.0.0 builds the binaries and publishes a GitHub release.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # Built in Ubuntu 22.04 so the binary runs on any system with glibc 2.35 or newer.
+      - name: Build
+        run: |
+          docker run --rm -v "$PWD":/src -w /src ubuntu:22.04 sh -c '
+            set -e
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends gcc libc6-dev make
+            make ktop ktop-static
+          '
+
+      - name: Check that the tag matches the version in ktop.c
+        run: |
+          test "v$(./ktop --version | cut -d" " -f2)" = "$GITHUB_REF_NAME"
+
+      - name: Smoke test
+        run: |
+          ./ktop --once
+          ./ktop-static --once
+
+      - name: Name the binaries
+        run: |
+          mkdir dist
+          cp ktop "dist/ktop-linux-${{ matrix.arch }}"
+          cp ktop-static "dist/ktop-static-linux-${{ matrix.arch }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ktop-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum ktop-* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" ktop-* SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "ktop ${GITHUB_REF_NAME#v}" \
+            --generate-notes \
+            --verify-tag

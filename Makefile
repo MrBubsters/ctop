@@ -24,9 +24,10 @@ test: tests/test_ktop.c ktop.c
 
 install: ktop
 	install -D -m 755 ktop $(DESTDIR)$(PREFIX)/bin/ktop
+	install -D -m 644 ktop.1 $(DESTDIR)$(PREFIX)/share/man/man1/ktop.1
 
 uninstall:
-	rm -f $(DESTDIR)$(PREFIX)/bin/ktop
+	rm -f $(DESTDIR)$(PREFIX)/bin/ktop $(DESTDIR)$(PREFIX)/share/man/man1/ktop.1
 
 clean:
 	rm -rf build ktop ktop-static

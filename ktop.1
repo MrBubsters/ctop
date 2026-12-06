@@ -1,0 +1,123 @@
+.TH KTOP 1 "December 2026" "ktop 2.0.0" "User Commands"
+.SH NAME
+ktop \- htop-style CPU, memory, process and GPU dashboard
+.SH SYNOPSIS
+.B ktop
+.RI [ options ]
+.SH DESCRIPTION
+.B ktop
+shows per-core CPU use, memory, swap, load, a process list and history
+graphs in the terminal. When the machine has an NVIDIA or AMD GPU it also
+shows utilization, VRAM, temperature, fan, clock and power, and for NVIDIA
+the processes using each GPU.
+.PP
+It reads
+.I /proc
+and
+.I /sys
+directly. NVIDIA GPUs are queried through the driver's
+.I libnvidia-ml
+library, which is loaded only when the driver is present.
+.SH OPTIONS
+.TP
+.BR \-d ", " \-\-delay " " \fISEC\fR
+Refresh interval in seconds. The default is 1.0 and the minimum is 0.2.
+.TP
+.B \-\-blocks
+Draw solid block bars instead of htop-style bars.
+.TP
+.B \-\-no\-graphs
+Hide the history graphs.
+.TP
+.B \-\-no\-procs
+Do not show the process list.
+.I /proc
+is then not scanned, which gives the lowest CPU use.
+.TP
+.B \-\-no\-gpu
+Skip GPU detection, which gives the lowest memory use.
+.TP
+.BR \-m ", " \-\-sort\-mem
+Sort processes by memory instead of CPU.
+.TP
+.B \-\-no\-color
+Disable colors.
+.TP
+.B \-\-ascii
+Use plain ASCII glyphs. This is automatic on non-UTF-8 locales.
+.TP
+.B \-\-once
+Print one snapshot to standard output and exit. No terminal is needed.
+.TP
+.BR \-V ", " \-\-version
+Show the version and exit.
+.TP
+.BR \-h ", " \-\-help
+Show a summary of the options and exit.
+.SH KEYS
+.TP
+.BR h ", " F1 ", " ?
+Show the help and the color legend.
+.TP
+.BR b ", " F2
+Switch the bar style.
+.TP
+.BR g ", " F3
+Show or hide the history graphs.
+.TP
+.BR t ", " F4
+Show or hide the process list.
+.TP
+.BR P ", " M
+Sort processes by CPU or by memory.
+.TP
+.BR Up ", " Down ", " k ", " j ", " PgUp ", " PgDn ", " Home ", " End
+Scroll the process list.
+.TP
+.BR + ", " \-
+Lengthen or shorten the refresh delay.
+.TP
+.B Space
+Pause or resume sampling.
+.TP
+.BR q ", " F10 ", " Esc
+Quit.
+.SH ENVIRONMENT
+.TP
+.B NO_COLOR
+If set to a non-empty value, colors are disabled.
+.TP
+.BR LC_ALL ", " LC_CTYPE ", " LANG
+The first of these that is set decides whether UTF-8 glyphs are used.
+.TP
+.B COLUMNS
+Width of the
+.B \-\-once
+snapshot. Without it the terminal width is used, or 100 columns when
+output is not a terminal.
+.SH EXIT STATUS
+.TP
+.B 0
+Success.
+.TP
+.B 1
+A run-time failure, such as an unreadable
+.I /proc
+or output that is not a terminal.
+.TP
+.B 2
+Invalid command-line arguments.
+.SH EXAMPLES
+.TP
+.B ktop \-d 2
+Refresh every two seconds.
+.TP
+.B ktop \-\-no\-procs
+Show the meters only.
+.TP
+.B ssh host ktop \-\-once
+Print a snapshot of a remote machine.
+.SH SEE ALSO
+.BR htop (1),
+.BR top (1),
+.BR nvidia\-smi (1)
