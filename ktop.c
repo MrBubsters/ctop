@@ -34,7 +34,7 @@
 #include <dlfcn.h>
 #endif
 
-#define VERSION "2.0.0"
+#define VERSION "2.1.0"
 
 #define MAX_CPUS 1024
 #define MAX_GPUS 32
@@ -830,8 +830,16 @@ static void procs_reset(void)
     proc_time = 0;
 }
 
+/* --demo: a simulated machine stands in for /proc, /etc/passwd and the GPU drivers (see below). */
+static int demo_mode;
+static const char *demo_user(unsigned int uid);
+static unsigned int demo_uid(int pid);
+static void demo_cmdline(int pid, char *out, size_t cap);
+
 static const char *user_name(unsigned int uid)
 {
+    if (demo_mode)
+        return demo_user(uid);
     static struct { unsigned int uid; char name[24]; } cache[64];
     static int used, next;
     for (int i = 0; i < used; i++)
@@ -862,6 +870,10 @@ static const char *user_name(unsigned int uid)
 /* Full command line of a process; empty if unavailable (kernel threads, exited). */
 static void read_cmdline(int pid, char *out, size_t cap)
 {
+    if (demo_mode) {
+        demo_cmdline(pid, out, cap);
+        return;
+    }
     char path[64];
     snprintf(path, sizeof path, "/proc/%d/cmdline", pid);
     int fd = open(path, O_RDONLY | O_CLOEXEC);
@@ -962,7 +974,8 @@ static void sys_init(void)
     read_cpu_ticks(&last.total, last.cores, last.ids, &last.n);
 }
 
-static void sys_sample(void)
+/* Read the real machine: CPU, memory, load and uptime from /proc. */
+static void sys_read(void)
 {
     static CpuTicks total, cores[MAX_CPUS];
     static int ids[MAX_CPUS];
@@ -999,10 +1012,269 @@ static void sys_sample(void)
     long long t;
     sys.cpu_temp = sys.temp_path[0] && read_ll(sys.temp_path, &t) ? (double)t / 1000 : -1000;
 
-    if (opt.gpu)
-        gpu_sample(1);
-    if (opt.procs)
+}
+
+/* ------------------------------------------------------------------------- */
+/* Demo mode                                                                 */
+/* ------------------------------------------------------------------------- */
+
+/*
+ * `ktop --demo` replaces every data source with a simulated GPU server: a training
+ * job on eight cores and one GPU, an inference server on the other GPU, and the usual
+ * background services. Everything is a smooth function of the time since start, so it
+ * needs no state, no libm and no files, and the whole UI behaves as it does live.
+ */
+
+typedef struct {
+    int pid;
+    unsigned int uid;
+    const char *comm, *cmd;
+    double cpu; /* typical CPU%, of one core */
+    double mib; /* typical resident size */
+} DemoProc;
+
+#define DEMO_TRAIN_CMD "python3 train.py --config configs/vit-l16.yaml --epochs 90 --amp"
+#define DEMO_WORKER_PID 48220
+#define DEMO_WORKERS 6
+#define DEMO_KWORKERS 40
+
+static const DemoProc demo_table[] = {
+    {48211, 1000, "python3", DEMO_TRAIN_CMD, 390, 14800},
+    {48377, 1000, "python3",
+     "python3 -m vllm.entrypoints.openai.api_server --model meta-llama/Llama-3.1-8B-Instruct --port 8000", 62, 6200},
+    {48501, 1000, "python3", "python3 eval.py --ckpt runs/vit-l16/latest.pt --split val", 18, 3400},
+    {51022, 1000, "ollama", "/usr/local/bin/ollama serve", 1.4, 820},
+    {49011, 1001, "rsync", "rsync -a --info=progress2 /data/datasets/ backup:/mnt/data/", 12, 9},
+    {52144, 1000, "jupyter-lab", "/usr/bin/python3 /usr/local/bin/jupyter-lab --no-browser --port 8888", 0.7, 215},
+    {53301, 1000, "ktop", "ktop --demo", 0.5, 2.3},
+    {52010, 1000, "tmux: server", "tmux new -s train", 0, 6},
+    {52011, 1000, "bash", "-bash", 0, 5},
+    {3560, 0, "dcgm-exporter", "/usr/bin/dcgm-exporter", 1.9, 64},
+    {3412, 0, "prometheus-node", "/usr/bin/prometheus-node-exporter", 0.6, 28},
+    {2977, 1001, "node", "node /srv/app/server.js", 4.2, 310},
+    {1398, 33, "nginx", "nginx: worker process", 0.4, 22},
+    {1399, 0, "nginx", "nginx: master process /usr/sbin/nginx -g daemon on; master_process on;", 0, 11},
+    {1342, 999, "postgres",
+     "/usr/lib/postgresql/16/bin/postgres -D /var/lib/postgresql/16/main -c config_file=/etc/postgresql/16/main/postgresql.conf",
+     0.3, 148},
+    {1311, 0, "sshd", "sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups", 0, 9},
+    {1260, 0, "dockerd", "/usr/bin/dockerd -H fd:// --containerd=/run/containerd/containerd.sock", 1.8, 142},
+    {1184, 0, "containerd", "/usr/bin/containerd", 1.1, 118},
+    {742, 0, "systemd-udevd", "/usr/lib/systemd/systemd-udevd", 0, 14},
+    {688, 0, "systemd-journal", "/usr/lib/systemd/systemd-journald", 0.2, 92},
+    {3105, 0, "cron", "/usr/sbin/cron -f -P", 0, 3},
+    {1, 0, "systemd", "/sbin/init splash", 0.1, 13},
+    {2, 0, "kthreadd", "", 0, 0},
+    {16, 0, "rcu_sched", "", 0.2, 0},
+};
+
+static double demo_t0;
+
+static double demo_time(void)
+{
+    double t = mono_now() - demo_t0;
+    return t > 0 ? t : 0;
+}
+
+/* Deterministic pseudo-random number in [0, 1). */
+static double demo_hash(unsigned int seed, long long i)
+{
+    unsigned long long x = (unsigned long long)i * 0x9E3779B97F4A7C15ULL +
+                           (unsigned long long)seed * 0xBF58476D1CE4E5B9ULL + 0x94D049BB133111EBULL;
+    x ^= x >> 30;
+    x *= 0xBF58476D1CE4E5B9ULL;
+    x ^= x >> 27;
+    x *= 0x94D049BB133111EBULL;
+    x ^= x >> 31;
+    return (double)(x >> 11) / 9007199254740992.0; /* 2^53 */
+}
+
+/* Smooth noise in [0, 1]: random values at whole numbers, eased in between. */
+static double demo_noise(unsigned int seed, double t)
+{
+    long long i = (long long)t;
+    double f = t - (double)i;
+    double a = demo_hash(seed, i), b = demo_hash(seed, i + 1);
+    f = f * f * (3 - 2 * f);
+    return a + (b - a) * f;
+}
+
+static const DemoProc *demo_find(int pid)
+{
+    for (size_t i = 0; i < sizeof demo_table / sizeof *demo_table; i++)
+        if (demo_table[i].pid == pid)
+            return &demo_table[i];
+    return NULL;
+}
+
+static int demo_is_worker(int pid)
+{
+    return pid >= DEMO_WORKER_PID && pid < DEMO_WORKER_PID + DEMO_WORKERS;
+}
+
+static unsigned int demo_uid(int pid)
+{
+    const DemoProc *d = demo_find(pid);
+    return d ? d->uid : demo_is_worker(pid) ? 1000 : 0;
+}
+
+static const char *demo_user(unsigned int uid)
+{
+    switch (uid) {
+    case 0: return "root";
+    case 33: return "www-data";
+    case 999: return "postgres";
+    case 1000: return "maya";
+    case 1001: return "deploy";
+    default: return "?";
+    }
+}
+
+static void demo_cmdline(int pid, char *out, size_t cap)
+{
+    const DemoProc *d = demo_find(pid);
+    copy_str(out, cap, d ? d->cmd : demo_is_worker(pid) ? DEMO_TRAIN_CMD : "");
+}
+
+static void demo_init(void)
+{
+    demo_mode = 1;
+    copy_str(sys.host, sizeof sys.host, "demo-gpu-box");
+    copy_str(sys.kernel, sizeof sys.kernel, "6.8.0-45-generic");
+    copy_str(sys.os, sizeof sys.os, "Ubuntu 24.04.1 LTS");
+    copy_str(sys.cpu_model, sizeof sys.cpu_model, "AMD Ryzen 7 7700X 8-Core");
+    sys.temp_path[0] = '\0';
+    clk_tck = 100;
+    page_size = 4096;
+    demo_t0 = mono_now();
+}
+
+static void demo_sys(void)
+{
+    enum { N = 16 };
+    double t = demo_time(), sum = 0;
+    sys.ncores = N;
+    for (int i = 0; i < N; i++) {
+        /* eight cores carry the training job, the other eight idle along */
+        double base = i < 8 ? 0.6 + 0.35 * demo_noise(100 + (unsigned)i, t / 6)
+                            : 0.04 + 0.2 * demo_noise(100 + (unsigned)i, t / 3);
+        double u = clamp01(base + 0.1 * (demo_noise(200 + (unsigned)i, t * 2) - 0.5));
+        sys.ids[i] = i;
+        sys.cores[i] = (CpuUse){u * 0.74, u * 0.04, u * 0.20, u * 0.02};
+        sum += u;
+    }
+    double avg = sum / N;
+    sys.total = (CpuUse){avg * 0.74, avg * 0.04, avg * 0.20, avg * 0.02};
+
+    Mem *m = &sys.mem; /* KiB */
+    m->total = 131072000ULL; /* 125 GiB */
+    m->used = (unsigned long long)((41.0 + 3.0 * demo_noise(300, t / 20)) * 1048576.0);
+    m->buffers = 900000ULL;
+    m->cache = 54525952ULL; /* 52 GiB */
+    m->avail = m->total - m->used;
+    m->swap_total = 16777216ULL; /* 16 GiB */
+    m->swap_used = (unsigned long long)(300000.0 + 40000.0 * demo_noise(310, t / 30));
+
+    sys.load[0] = avg * N * 1.05;
+    sys.load[1] = sys.load[0] * 0.93 + 0.35;
+    sys.load[2] = sys.load[0] * 0.85 + 0.9;
+    sys.tasks_total = 412 + (int)(demo_noise(400, t / 9) * 6);
+    sys.tasks_running = 1 + (int)(demo_noise(401, t) * 5);
+    sys.uptime = 1058273.0 + t;
+    sys.cpu_temp = 44 + 34 * avg;
+}
+
+static void demo_gpus(void)
+{
+    double t = demo_time(), mib = 1048576.0;
+    double train = (20400.0 + 800.0 * demo_noise(520, t / 15)) * mib;
+    double serve = (8000.0 + 1200.0 * demo_noise(530, t / 12)) * mib;
+    double ollama = 900.0 * mib;
+    ngpus = 0;
+    ngpu_procs = 0;
+    for (int i = 0; i < 2; i++) {
+        Gpu *g = &gpus[ngpus++];
+        double u = i == 0 ? 0.86 + 0.13 * demo_noise(500, t / 2) : 0.1 + 0.8 * demo_noise(510, t / 4);
+        gpu_clear(g);
+        copy_str(g->name, sizeof g->name, "NVIDIA GeForce RTX 4090");
+        g->util = clamp01(u);
+        g->mem_total = 24564.0 * mib;
+        g->mem_used = (i == 0 ? train : serve + ollama) + 350.0 * mib;
+        g->temp = 36 + 44 * g->util;
+        g->power = 70 + 330 * g->util;
+        g->power_limit = 450;
+        g->fan = 30 + 45 * g->util;
+        g->clock = 2100 + 450 * g->util;
+    }
+    add_gpu_proc(0, 48211, train);
+    add_gpu_proc(1, 48377, serve);
+    add_gpu_proc(1, 51022, ollama);
+}
+
+static void demo_fill(Proc *p, int pid, unsigned int uid, const char *comm, double cpu, double mib, double t)
+{
+    memset(p, 0, sizeof *p);
+    p->pid = pid;
+    p->uid = uid;
+    p->start = (unsigned long long)pid;
+    p->cpu = (float)(cpu * (0.55 + 0.9 * demo_noise((unsigned)pid, t / 2)));
+    p->state = p->cpu >= 25.0f ? 'R' : 'S';
+    p->ticks = (unsigned long long)(pid % 1009 + 50) * 10 * (unsigned long long)clk_tck +
+               (unsigned long long)(t * cpu * (double)clk_tck / 100.0);
+    p->rss = (unsigned long long)(mib * (0.97 + 0.06 * demo_noise((unsigned)pid + 7, t / 5)) * 1048576.0 /
+                                  (double)page_size);
+    copy_str(p->comm, sizeof p->comm, comm);
+}
+
+static void demo_procs(void)
+{
+    enum { CAP = 128 };
+    if (plist.cap < CAP) {
+        Proc *v = realloc(plist.v, CAP * sizeof *v);
+        if (!v)
+            return;
+        plist.v = v;
+        plist.cap = CAP;
+    }
+    double t = demo_time();
+    int n = 0;
+    for (size_t i = 0; i < sizeof demo_table / sizeof *demo_table; i++, n++)
+        demo_fill(&plist.v[n], demo_table[i].pid, demo_table[i].uid, demo_table[i].comm, demo_table[i].cpu,
+                  demo_table[i].mib, t);
+    for (int i = 0; i < DEMO_WORKERS; i++, n++) /* data-loader workers of the training job */
+        demo_fill(&plist.v[n], DEMO_WORKER_PID + i, 1000, "python3", 28 + 3 * i, 2400, t);
+    for (int i = 0; i < DEMO_KWORKERS; i++, n++) {
+        char comm[48];
+        snprintf(comm, sizeof comm, "kworker/%d:%d-events", i % 16, i / 16);
+        demo_fill(&plist.v[n], 600 + 13 * i, 0, comm, 0.1 + 0.3 * demo_hash(7, i), 0, t);
+        plist.v[n].state = 'I';
+    }
+    plist.n = n;
+    procs_sort();
+}
+
+static void sample_procs(void)
+{
+    if (demo_mode)
+        demo_procs();
+    else
         procs_sample();
+}
+
+static void sys_sample(void)
+{
+    if (demo_mode)
+        demo_sys();
+    else
+        sys_read();
+    if (opt.gpu) {
+        if (demo_mode)
+            demo_gpus();
+        else
+            gpu_sample(1);
+    }
+    if (opt.procs)
+        sample_procs();
 
     time_t now = time(NULL);
     struct tm tm;
@@ -1380,7 +1652,8 @@ static int draw_gpu_procs(Canvas *cv, int y, int max_rows)
         char path[64], cmd[512], mem[32];
         struct stat st;
         snprintf(path, sizeof path, "/proc/%d", p->pid);
-        const char *user = stat(path, &st) ? "?" : user_name(st.st_uid);
+        const char *user = demo_mode ? demo_user(demo_uid(p->pid))
+                           : stat(path, &st) ? "?" : user_name(st.st_uid);
         read_cmdline(p->pid, cmd, sizeof cmd);
         cmd[strcspn(cmd, " ")] = '\0'; /* argv[0] only */
         char *slash = strrchr(cmd, '/');
@@ -1511,6 +1784,8 @@ static void draw_footer(Canvas *cv)
     }
     if (opt.paused)
         x = text(cv, x + 1, y, S_PAUSED, " PAUSED ");
+    if (demo_mode)
+        x = text(cv, x + 1, y, S_PAUSED, " DEMO ");
     const char *ver = "ktop " VERSION " ";
     if (x + (int)strlen(ver) <= cv->w)
         text(cv, cv->w - (int)strlen(ver), y, S_DIM, ver);
@@ -1961,7 +2236,7 @@ static int handle_key(int key, int page)
         procs_reset(); /* not scanned at all while hidden */
         opt.scroll = 0;
         if (opt.procs)
-            procs_sample(); /* list at once; CPU% follows with the next sample */
+            sample_procs(); /* list at once; CPU% follows with the next sample */
         return opt.procs && !opt.paused ? 2 : 1;
     case 'P': case 'M': case 'p': case 'm':
         sort_by_mem = key == 'M' || key == 'm';
@@ -2192,6 +2467,7 @@ static void usage(FILE *f)
           "      --no-color    disable colors (NO_COLOR is honoured too)\n"
           "      --ascii       plain ASCII glyphs (automatic on non-UTF-8 locales)\n"
           "      --once        print one snapshot to stdout and exit\n"
+          "      --demo        show a simulated GPU server instead of this machine\n"
           "  -V, --version     show the version\n"
           "  -h, --help        show this help\n",
           f);
@@ -2212,16 +2488,17 @@ static int locale_is_utf8(void)
 #ifndef KTOP_TEST
 int main(int argc, char **argv)
 {
-    enum { O_BLOCKS = 1000, O_NOGRAPHS, O_NOPROCS, O_NOGPU, O_NOCOLOR, O_ASCII, O_ONCE };
+    enum { O_BLOCKS = 1000, O_NOGRAPHS, O_NOPROCS, O_NOGPU, O_NOCOLOR, O_ASCII, O_ONCE, O_DEMO };
     static const struct option longs[] = {
         {"delay", required_argument, 0, 'd'},   {"blocks", no_argument, 0, O_BLOCKS},
         {"no-graphs", no_argument, 0, O_NOGRAPHS}, {"no-procs", no_argument, 0, O_NOPROCS},
         {"no-gpu", no_argument, 0, O_NOGPU},    {"no-color", no_argument, 0, O_NOCOLOR},
         {"ascii", no_argument, 0, O_ASCII},     {"once", no_argument, 0, O_ONCE},
+        {"demo", no_argument, 0, O_DEMO},
         {"sort-mem", no_argument, 0, 'm'},      {"version", no_argument, 0, 'V'},
         {"help", no_argument, 0, 'h'},          {0, 0, 0, 0},
     };
-    int c;
+    int c, want_demo = 0;
     opt.ascii = !locale_is_utf8();
     while ((c = getopt_long(argc, argv, "d:mVh", longs, NULL)) != -1) {
         switch (c) {
@@ -2242,6 +2519,7 @@ int main(int argc, char **argv)
         case O_NOCOLOR: opt.color = 0; break;
         case O_ASCII: opt.ascii = 1; break;
         case O_ONCE: opt.once = 1; break;
+        case O_DEMO: want_demo = 1; break;
         case 'm': sort_by_mem = 1; break;
         case 'V': puts("ktop " VERSION); return 0;
         case 'h': usage(stdout); return 0;
@@ -2261,14 +2539,18 @@ int main(int argc, char **argv)
         fputs("ktop: not a terminal (use --once for a snapshot)\n", stderr);
         return 1;
     }
-    sys_init();
-    if (fd_stat < 0 || fd_mem < 0) {
-        fputs("ktop: cannot read /proc\n", stderr);
-        return 1;
-    }
-    if (opt.gpu) {
-        nvml_open();
-        amd_scan("/sys/class/drm");
+    if (want_demo) {
+        demo_init(); /* nothing below touches /proc, /sys or a GPU driver */
+    } else {
+        sys_init();
+        if (fd_stat < 0 || fd_mem < 0) {
+            fputs("ktop: cannot read /proc\n", stderr);
+            return 1;
+        }
+        if (opt.gpu) {
+            nvml_open();
+            amd_scan("/sys/class/drm");
+        }
     }
     int status = opt.once ? run_once() : run_tui();
     nvml_close();

@@ -38,7 +38,7 @@ ktop is an htop-style dashboard for Linux servers and workstations. It shows the
        2 root      S   0.0   0.0     0B   0:00.11  [kthreadd]
 ```
 
-*An example of the `ktop --once` layout with made-up figures, shown without color. The live view is colored and adds history graphs, a scrolling process list and a key bar.*
+*An example of the `ktop --once` layout with made-up figures, shown without color. The live view is colored and adds history graphs, a scrolling process list and a key bar. To see it moving, run `ktop --demo`: it simulates a two-GPU server, so you can try every key on any machine.*
 
 ## Why ktop
 
@@ -110,6 +110,7 @@ sudo make install        # installs /usr/local/bin/ktop and its man page
 ktop                      # the full dashboard
 ktop -d 2                 # refresh every 2 seconds
 ktop --no-procs           # meters only: the lightest way to watch a busy machine
+ktop --demo               # a simulated two-GPU server: try ktop without a GPU
 ktop --once               # print one snapshot and exit
 ssh myserver ktop --once  # a quick look at a remote machine
 ```
@@ -142,6 +143,7 @@ Press `h` inside ktop for the key list and the color legend.
     --no-color    disable colors (NO_COLOR is honoured too)
     --ascii       plain ASCII glyphs (automatic on non-UTF-8 locales)
     --once        print one snapshot to stdout and exit
+    --demo        show a simulated GPU server instead of this machine
 -V, --version     show the version
 -h, --help        show this help
 ```
@@ -193,6 +195,6 @@ htop sent less terminal output in this test: about 1.5 KB/s against 2.6 to 3.4 K
 
 ## Development
 
-The whole program is [ktop.c](ktop.c), and the tests are in [tests/test_ktop.c](tests/test_ktop.c). Run `make test` before sending a change; CI runs the same tests on every push. Pushing a tag such as `v2.0.0` that matches the version in `ktop.c` builds the binaries and publishes a release.
+The whole program is [ktop.c](ktop.c), and the tests are in [tests/test_ktop.c](tests/test_ktop.c). Run `make test` before sending a change; CI runs the same tests on every push. `ktop --demo` runs the interface on simulated data, which is the easiest way to work on the display without a GPU. Pushing a tag such as `v2.1.0` that matches the version in `ktop.c` builds the binaries and publishes a release.
 
 The name is a nod to htop, the inspiration for the interface.

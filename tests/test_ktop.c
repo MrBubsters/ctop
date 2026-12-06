@@ -508,6 +508,52 @@ static void test_live(void)
     nvml_close();
 }
 
+static void test_demo(void)
+{
+    opt.gpu = opt.procs = opt.graphs = 1;
+    demo_init();
+    CHECK(demo_mode == 1);
+    STR(sys.host, "demo-gpu-box");
+    for (int rep = 0; rep < 3; rep++) {
+        sys_sample();
+        CHECK(sys.ncores == 16 && ngpus == 2 && ngpu_procs == 3 && plist.n > 50);
+        CHECK(cpu_total(&sys.total) > 0.2 && cpu_total(&sys.total) <= 1.0);
+        CHECK(sys.mem.used + sys.mem.buffers + sys.mem.cache <= sys.mem.total);
+        for (int i = 0; i < sys.ncores; i++)
+            CHECK(cpu_total(&sys.cores[i]) >= 0 && cpu_total(&sys.cores[i]) <= 1.0);
+        for (int i = 0; i < ngpus; i++)
+            CHECK(gpus[i].util >= 0 && gpus[i].util <= 1 && gpus[i].mem_used < gpus[i].mem_total &&
+                  gpus[i].power < gpus[i].power_limit && gpus[i].clock < 2600);
+        struct timespec ts = {0, 20000000L};
+        nanosleep(&ts, NULL);
+    }
+    STR(user_name(1000), "maya");
+    char cmd[64];
+    read_cmdline(48377, cmd, sizeof cmd);
+    CHECK(!strncmp(cmd, "python3 -m vllm", 15));
+    read_cmdline(48222, cmd, sizeof cmd); /* a data-loader worker shows its parent's command */
+    CHECK(!strncmp(cmd, "python3 train.py", 16));
+    read_cmdline(2, cmd, sizeof cmd);
+    STR(cmd, ""); /* kernel threads have no command line */
+
+    Canvas cv = make_canvas(140, 50);
+    render(&cv);
+    const char *needles[] = {"demo-gpu-box", "RTX 4090", "GPU1", "train.py", "maya", "vllm", "ollama", "DEMO"};
+    for (size_t i = 0; i < sizeof needles / sizeof *needles; i++) {
+        checks++;
+        if (!screen_has(&cv, needles[i])) {
+            failures++;
+            fprintf(stderr, "FAIL: demo screen is missing '%s'\n", needles[i]);
+        }
+    }
+    free(cv.c);
+
+    handle_key('t', 5); /* hiding and showing the list works without /proc */
+    handle_key('t', 5);
+    CHECK(plist.n > 50);
+    demo_mode = 0;
+}
+
 int main(void)
 {
     (void)usage;
@@ -528,6 +574,7 @@ int main(void)
     test_keys();
     test_diff();
     test_live();
+    test_demo();
     free(plist.v);
     free(pprev.v);
     free(porder);

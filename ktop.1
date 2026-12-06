@@ -1,4 +1,4 @@
-.TH KTOP 1 "December 2026" "ktop 2.0.0" "User Commands"
+.TH KTOP 1 "December 2026" "ktop 2.1.0" "User Commands"
 .SH NAME
 ktop \- htop-style CPU, memory, process and GPU dashboard
 .SH SYNOPSIS
@@ -48,6 +48,16 @@ Use plain ASCII glyphs. This is automatic on non-UTF-8 locales.
 .TP
 .B \-\-once
 Print one snapshot to standard output and exit. No terminal is needed.
+.TP
+.B \-\-demo
+Show a simulated GPU server instead of the machine ktop runs on: a training
+job and an inference server on two GPUs, with moving graphs and a full
+process list. Nothing is read from
+.I /proc
+or
+.IR /sys ,
+so it works on any Linux machine, with or without a GPU. It combines with
+.BR \-\-once .
 .TP
 .BR \-V ", " \-\-version
 Show the version and exit.

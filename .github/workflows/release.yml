@@ -39,6 +39,7 @@ jobs:
         run: |
           ./ktop --once
           ./ktop-static --once
+          ./ktop --demo --once > /dev/null
 
       - name: Name the binaries
         run: |

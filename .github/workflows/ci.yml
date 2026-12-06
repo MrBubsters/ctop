@@ -28,6 +28,8 @@ jobs:
           ./ktop --version
           ./ktop --once
           ./ktop-static --once --no-color
+          ./ktop --demo --once --no-color | tee demo.txt
+          grep -q "RTX 4090" demo.txt
 
       - name: Install and uninstall
         run: |
