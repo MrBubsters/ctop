@@ -1,5 +1,5 @@
 /*
- * ctop - a small htop-style dashboard for headless Linux servers.
+ * ktop - a small htop-style dashboard for headless Linux servers.
  *
  * CPU, memory, processes and (only when one is present) GPUs. No curses, no
  * threads, no child processes: /proc and /sys are read directly, NVIDIA GPUs
@@ -1185,7 +1185,7 @@ static void draw_header(Canvas *cv)
     int clen = (int)strlen(sys.clock) + 1;
     int rstart = cv->w - (show_up ? rlen : clen);
 
-    int x = text(cv, 0, 0, S_BRAND, " ctop ") + 1;
+    int x = text(cv, 0, 0, S_BRAND, " ktop ") + 1;
     x = text_to(cv, x, 0, rstart - 1, S_BOLD, sys.host);
     if (show_os) {
         const char *parts[] = {sys.os, sys.kernel};
@@ -1511,7 +1511,7 @@ static void draw_footer(Canvas *cv)
     }
     if (opt.paused)
         x = text(cv, x + 1, y, S_PAUSED, " PAUSED ");
-    const char *ver = "ctop " VERSION " ";
+    const char *ver = "ktop " VERSION " ";
     if (x + (int)strlen(ver) <= cv->w)
         text(cv, cv->w - (int)strlen(ver), y, S_DIM, ver);
 }
@@ -1548,7 +1548,7 @@ static void draw_help(Canvas *cv)
     int limit = cv->limit;
     cv->limit = y + bh - 1; /* keep rows inside the box */
     int cx = x + 2, cy = y + 1;
-    text_to(cv, cx, cy++, end, S_SECTION, "ctop " VERSION);
+    text_to(cv, cx, cy++, end, S_SECTION, "ktop " VERSION);
     static const struct { const char *label; struct { const char *s; int st; } p[4]; } legend[] = {
         {"CPU bars", {{"user", S_USER}, {"nice", S_NICE}, {"system", S_SYS}, {"steal", S_STEAL}}},
         {"Mem bars", {{"used", S_USER}, {"buffers", S_BUF}, {"cache", S_CACHE}, {NULL, 0}}},
@@ -2010,11 +2010,11 @@ static int handle_key(int key, int page)
 static int run_tui(void)
 {
     if (tcgetattr(STDIN_FILENO, &term_orig)) {
-        perror("ctop: tcgetattr");
+        perror("ktop: tcgetattr");
         return 1;
     }
     if (pipe2(sigpipe_fd, O_NONBLOCK | O_CLOEXEC)) {
-        perror("ctop: pipe");
+        perror("ktop: pipe");
         return 1;
     }
     static const int sigs[] = {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGWINCH, SIGTSTP, SIGCONT};
@@ -2182,7 +2182,7 @@ static int run_once(void)
 
 static void usage(FILE *f)
 {
-    fputs("usage: ctop [options]\n"
+    fputs("usage: ktop [options]\n"
           "  -d, --delay SEC   refresh interval in seconds (default 1.0, minimum 0.2)\n"
           "      --blocks      solid block bars instead of htop-style |||| bars\n"
           "      --no-graphs   hide the history graphs\n"
@@ -2209,7 +2209,7 @@ static int locale_is_utf8(void)
     return 0;
 }
 
-#ifndef CTOP_TEST
+#ifndef KTOP_TEST
 int main(int argc, char **argv)
 {
     enum { O_BLOCKS = 1000, O_NOGRAPHS, O_NOPROCS, O_NOGPU, O_NOCOLOR, O_ASCII, O_ONCE };
@@ -2229,7 +2229,7 @@ int main(int argc, char **argv)
             char *end;
             double d = strtod(optarg, &end);
             if (end == optarg || *end || !(d >= 0 && d <= MAX_DELAY)) {
-                fprintf(stderr, "ctop: invalid delay '%s'\n", optarg);
+                fprintf(stderr, "ktop: invalid delay '%s'\n", optarg);
                 return 2;
             }
             opt.delay = MAX(d, MIN_DELAY);
@@ -2243,13 +2243,13 @@ int main(int argc, char **argv)
         case O_ASCII: opt.ascii = 1; break;
         case O_ONCE: opt.once = 1; break;
         case 'm': sort_by_mem = 1; break;
-        case 'V': puts("ctop " VERSION); return 0;
+        case 'V': puts("ktop " VERSION); return 0;
         case 'h': usage(stdout); return 0;
         default: usage(stderr); return 2;
         }
     }
     if (optind < argc) {
-        fprintf(stderr, "ctop: unexpected argument '%s'\n", argv[optind]);
+        fprintf(stderr, "ktop: unexpected argument '%s'\n", argv[optind]);
         return 2;
     }
     const char *no_color = getenv("NO_COLOR");
@@ -2258,12 +2258,12 @@ int main(int argc, char **argv)
     gl = opt.ascii ? &glyphs_ascii : &glyphs_utf8;
 
     if (!opt.once && (!isatty(STDIN_FILENO) || !isatty(STDOUT_FILENO))) {
-        fputs("ctop: not a terminal (use --once for a snapshot)\n", stderr);
+        fputs("ktop: not a terminal (use --once for a snapshot)\n", stderr);
         return 1;
     }
     sys_init();
     if (fd_stat < 0 || fd_mem < 0) {
-        fputs("ctop: cannot read /proc\n", stderr);
+        fputs("ktop: cannot read /proc\n", stderr);
         return 1;
     }
     if (opt.gpu) {
